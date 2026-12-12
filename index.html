@@ -14,36 +14,87 @@
   body { margin:0; background:var(--bg); color:var(--text);
     font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif; }
   main { max-width: 560px; margin: 0 auto; padding: 24px 16px 48px; }
-  header { display:flex; align-items:baseline; justify-content:space-between; margin-bottom:16px; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; }
   h1 { font-size:20px; margin:0; letter-spacing:.02em; }
+  .tools button { margin-left:6px; }
   button { font:inherit; font-size:13px; color:var(--text); background:var(--surface); border:1px solid var(--line);
     border-radius:8px; padding:6px 12px; cursor:pointer; }
   button:hover { border-color:var(--text); }
-  #state { font-size:12px; color:var(--sub); margin:-8px 0 16px; }
+  button.primary { background:var(--text); color:var(--surface); border-color:var(--text); }
+  #state { font-size:12px; color:var(--sub); margin:-8px 0 16px; min-height:1em; }
   #state.error { color:var(--danger); }
   section { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-bottom:12px; }
   h2 { font-size:13px; color:var(--accent); margin:0 0 6px; font-weight:600; }
   ul { list-style:none; margin:0; padding:0; }
-  li { padding:8px 0; border-top:1px solid var(--line); font-size:15px; line-height:1.5; word-break:break-word; }
+  li { display:flex; align-items:center; padding:6px 0; border-top:1px solid var(--line); font-size:15px; line-height:1.5; word-break:break-word; }
   li:first-child { border-top:none; }
+  .check { flex:0 0 auto; width:22px; height:22px; margin-right:12px; padding:0; border:2px solid var(--line); border-radius:6px; background:transparent; }
+  .check:hover { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
   .empty { color:var(--sub); font-size:13px; padding:4px 0; }
+  #settings { display:none; }
+  #settings.show { display:block; }
+  #settings label { display:block; font-size:12px; color:var(--sub); margin:10px 0 4px; }
+  #settings input, #settings select { width:100%; font:inherit; font-size:14px; padding:8px 10px; color:var(--text);
+    background:var(--bg); border:1px solid var(--line); border-radius:8px; }
+  #settings .row { margin-top:12px; }
+  #settings .row button { margin-right:6px; }
+  .note { font-size:12px; color:var(--sub); line-height:1.7; margin-top:8px; }
+  .note a { color:var(--accent); }
+  #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--text); color:var(--surface);
+    font-size:13px; padding:10px 16px; border-radius:10px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:calc(100% - 32px); }
+  #toast.show { opacity:1; }
+  #toast.error { background:var(--danger); color:#fff; }
 </style>
 </head>
 <body>
 <main>
   <header>
     <h1>TaskLog</h1>
-    <button type="button" id="reload">更新</button>
+    <div class="tools">
+      <button type="button" id="openSettings">設定</button>
+      <button type="button" id="reload">更新</button>
+    </div>
   </header>
   <div id="state">読み込み中…</div>
+
+  <section id="settings">
+    <h2>このブラウザの設定</h2>
+    <label for="token">アクセストークン（完了にするときに使います。見るだけなら空のまま）</label>
+    <input type="password" id="token" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
+    <label for="acct">Google カレンダーを開くアカウント（Google の並び順）</label>
+    <select id="acct">
+      <option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option><option value="4">5</option>
+    </select>
+    <div class="row">
+      <button type="button" class="primary" id="saveSettings">保存</button>
+      <button type="button" id="clearToken">トークンを消す</button>
+    </div>
+    <div class="note">
+      トークンは このブラウザの中だけに保存します。作り方: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub のトークン作成</a> →
+      Repository access は tasklog-view だけ、Permissions の Contents を Read and write。
+    </div>
+  </section>
+
   <div id="list"></div>
 </main>
+<div id="toast"></div>
 <script>
-// スマホの TaskLog が data 枝の tasks.json に書いた一覧を表示する（見るだけ）
+// スマホの TaskLog が data 枝の tasks.json に書いた一覧を表示する。
+// □ を押すと Google カレンダーの予定作成画面を開き、done.json に id を書く（tasks.json はスマホだけが書く）。
+// スマホは TaskLog を開いたときに done.json を読んで、そのタスクを消す。
 var REPO = 'nknknmp/tasklog-view';
-var API = 'https://api.github.com/repos/' + REPO + '/contents/tasks.json?ref=data';
-var RAW = 'https://raw.githubusercontent.com/' + REPO + '/data/tasks.json';
-var lastData = null;
+var API = 'https://api.github.com/repos/' + REPO + '/contents/';
+var RAW = 'https://raw.githubusercontent.com/' + REPO + '/data/';
+var KEY_TOKEN = 'tasklog_token', KEY_ACCT = 'tasklog_acct', KEY_PENDING = 'tasklog_pending';
+var lastData = null, doneIds = {};
+
+function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+function token() { return lsGet(KEY_TOKEN) || ''; }
+
+// 書いたのにまだ読めていない分（押した直後に戻ってこないように）
+function pending() { try { return JSON.parse(lsGet(KEY_PENDING) || '{}'); } catch (e) { return {}; } }
+function setPending(p) { lsSet(KEY_PENDING, JSON.stringify(p)); }
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
@@ -58,21 +109,12 @@ function ago(ms) {
   return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
-function render(data) {
-  var cats = (data.cats && data.cats.length) ? data.cats : [{ id: 'priority', name: '優先' }, { id: 'other', name: '他' }];
-  var ids = cats.map(function (c) { return c.id; });
-  var groups = {};
-  cats.forEach(function (c) { groups[c.id] = []; });
-  (data.tasks || []).forEach(function (t) {
-    groups[ids.indexOf(t.cat) >= 0 ? t.cat : ids[0]].push(t);
-  });
-  document.getElementById('list').innerHTML = cats.map(function (c) {
-    var items = groups[c.id];
-    return '<section><h2>' + esc(c.name) + '（' + items.length + '）</h2>' +
-      (items.length ? '<ul>' + items.map(function (t) { return '<li>' + esc(t.name) + '</li>'; }).join('') + '</ul>'
-        : '<div class="empty">なし</div>') + '</section>';
-  }).join('');
-  showState(data.updated ? 'スマホで最後に変えたのは ' + ago(data.updated) : '', false);
+function toast(text, isError) {
+  var el = document.getElementById('toast');
+  el.textContent = text;
+  el.className = 'show' + (isError ? ' error' : '');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(function () { el.className = ''; }, 4000);
 }
 
 function showState(text, isError) {
@@ -81,29 +123,153 @@ function showState(text, isError) {
   el.className = isError ? 'error' : '';
 }
 
-function fetchJson(url, headers) {
-  return fetch(url, { cache: 'no-store', headers: headers || {} }).then(function (r) {
+function stateText() {
+  if (!lastData || !lastData.updated) return '';
+  var n = Object.keys(doneIds).length;
+  return 'スマホで最後に変えたのは ' + ago(lastData.updated) + (n ? '　PC で完了にした ' + n + '件は、スマホで TaskLog を開くと消えます' : '');
+}
+
+function render() {
+  var data = lastData || {};
+  var cats = (data.cats && data.cats.length) ? data.cats : [{ id: 'priority', name: '優先' }, { id: 'other', name: '他' }];
+  var ids = cats.map(function (c) { return c.id; });
+  var groups = {};
+  cats.forEach(function (c) { groups[c.id] = []; });
+  var pend = pending();
+  (data.tasks || []).forEach(function (t) {
+    if (doneIds[t.id] || pend[t.id]) return;
+    groups[ids.indexOf(t.cat) >= 0 ? t.cat : ids[0]].push(t);
+  });
+  document.getElementById('list').innerHTML = cats.map(function (c) {
+    var items = groups[c.id];
+    return '<section><h2>' + esc(c.name) + '（' + items.length + '）</h2>' +
+      (items.length ? '<ul>' + items.map(function (t) {
+        return '<li><button type="button" class="check" title="完了にしてカレンダーを開く" data-id="' + esc(t.id) + '"></button><span>' + esc(t.name) + '</span></li>';
+      }).join('') + '</ul>' : '<div class="empty">なし</div>') + '</section>';
+  }).join('');
+  showState(stateText(), false);
+}
+
+function getFile(path) {
+  // トークンがあれば それで読む（1時間5000回）。無ければ 60回まで、使い切ったら数分遅れの raw
+  var h = { Accept: 'application/vnd.github.raw+json' };
+  if (token()) h.Authorization = 'Bearer ' + token();
+  return fetch(API + path + '?ref=data', { cache: 'no-store', headers: h }).then(function (r) {
+    if (r.status === 404) return null;
     if (!r.ok) throw r.status;
     return r.json();
+  }).catch(function (e) {
+    if (e === 401) throw e;
+    return fetch(RAW + path + '?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+      if (r.status === 404) return null;
+      if (!r.ok) throw r.status;
+      return r.json();
+    });
   });
 }
 
 function load() {
-  // API はすぐ新しいものが返る（1時間60回まで）。使い切ったら数分遅れの raw に切り替える
-  fetchJson(API, { Accept: 'application/vnd.github.raw+json' })
-    .catch(function () { return fetchJson(RAW + '?t=' + Date.now()); })
-    .then(function (data) { lastData = data; render(data); })
+  Promise.all([getFile('tasks.json'), getFile('done.json').catch(function () { return null; })])
+    .then(function (res) {
+      if (!res[0]) { lastData = null; render(); showState('まだスマホから送られていません', true); return; }
+      lastData = res[0];
+      doneIds = {};
+      ((res[1] && res[1].done) || []).forEach(function (d) { doneIds[d.id] = true; });
+      // スマホが取りこんで一覧から消えた分は、もう覚えておかなくてよい
+      var pend = pending(), alive = {};
+      lastData.tasks.forEach(function (t) { alive[t.id] = true; });
+      Object.keys(pend).forEach(function (id) { if (!alive[id] || doneIds[id]) delete pend[id]; });
+      setPending(pend);
+      render();
+    })
     .catch(function (e) {
-      if (lastData) render(lastData);
-      showState(e === 404 ? 'まだスマホから送られていません' : '読み込めませんでした（' + e + '）。少しして「更新」を押してください', true);
+      if (lastData) render();
+      showState(e === 401 ? 'トークンが使えません（設定で入れ直してください）' : '読み込めませんでした（' + e + '）。少しして「更新」を押してください', true);
     });
 }
 
+function ymd(d) { return d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'); }
+
+function calendarUrl(name) {
+  var today = new Date(), tom = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  return 'https://calendar.google.com/calendar/u/' + (lsGet(KEY_ACCT) || '0') + '/r/eventedit?text=' +
+    encodeURIComponent(name) + '&dates=' + ymd(today) + '/' + ymd(tom);
+}
+
+function b64(text) { return btoa(unescape(encodeURIComponent(text))); }
+function unb64(text) { return decodeURIComponent(escape(atob(text.replace(/\s/g, '')))); }
+
+// done.json に id を足す。その間にスマホが空にしたら（409）読み直して もう一度
+function writeDone(id, tries) {
+  var h = { Authorization: 'Bearer ' + token(), Accept: 'application/vnd.github+json' };
+  return fetch(API + 'done.json?ref=data', { cache: 'no-store', headers: h }).then(function (r) {
+    if (r.status === 404) return null;
+    if (!r.ok) throw r.status;
+    return r.json();
+  }).then(function (file) {
+    var list = file ? (JSON.parse(unb64(file.content)).done || []) : [];
+    if (!list.some(function (d) { return d.id === id; })) list.push({ id: id, at: Date.now() });
+    var body = { message: 'PC で完了', branch: 'data', content: b64(JSON.stringify({ done: list })) };
+    if (file) body.sha = file.sha;
+    return fetch(API + 'done.json', { method: 'PUT', headers: h, body: JSON.stringify(body) });
+  }).then(function (r) {
+    if (r.ok) return;
+    if ((r.status === 409 || r.status === 422) && (tries || 0) < 3) return writeDone(id, (tries || 0) + 1);
+    throw r.status;
+  });
+}
+
+function complete(id) {
+  var task = (lastData.tasks || []).filter(function (t) { return String(t.id) === id; })[0];
+  if (!task) return;
+  if (!token()) {
+    toast('完了にするには、設定でトークンを入れてください', true);
+    document.getElementById('settings').classList.add('show');
+    return;
+  }
+  // 先に開かないと ブラウザに止められる
+  window.open(calendarUrl(task.name), '_blank', 'noopener');
+  var pend = pending(); pend[task.id] = Date.now(); setPending(pend);
+  render();
+  writeDone(task.id).then(function () {
+    doneIds[task.id] = true;
+    render();
+    toast('完了にしました。スマホで TaskLog を開くと消えます');
+  }).catch(function (e) {
+    var p = pending(); delete p[task.id]; setPending(p);
+    render();
+    toast(e === 401 ? 'トークンが使えません（設定で入れ直してください）' : e === 403 || e === 404 ? 'トークンに書きこみの許可がありません（Contents を Read and write に）' : '完了にできませんでした（' + e + '）', true);
+  });
+}
+
+document.getElementById('list').addEventListener('click', function (e) {
+  var b = e.target.closest('.check');
+  if (b) complete(b.getAttribute('data-id'));
+});
 document.getElementById('reload').onclick = load;
+document.getElementById('openSettings').onclick = function () {
+  document.getElementById('token').value = '';
+  document.getElementById('token').placeholder = token() ? '保存済み（変えるときだけ入力）' : 'github_pat_…';
+  document.getElementById('acct').value = lsGet(KEY_ACCT) || '0';
+  document.getElementById('settings').classList.toggle('show');
+};
+document.getElementById('saveSettings').onclick = function () {
+  var t = document.getElementById('token').value.trim();
+  if (t) lsSet(KEY_TOKEN, t);
+  lsSet(KEY_ACCT, document.getElementById('acct').value);
+  document.getElementById('settings').classList.remove('show');
+  toast('保存しました');
+  load();
+};
+document.getElementById('clearToken').onclick = function () {
+  lsSet(KEY_TOKEN, null);
+  document.getElementById('token').placeholder = 'github_pat_…';
+  toast('トークンを消しました（見るだけになります）');
+};
 // 画面に戻ったときと、開いている間は2分ごとに読み直す
 document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
 setInterval(function () { if (!document.hidden) load(); }, 120000);
-setInterval(function () { if (lastData && lastData.updated) showState('スマホで最後に変えたのは ' + ago(lastData.updated), false); }, 30000);
+setInterval(function () { if (lastData) showState(stateText(), false); }, 30000);
 load();
 </script>
 </body>

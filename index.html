@@ -156,7 +156,7 @@ function showState(text, isError) {
 function stateText() {
   if (!lastData || !lastData.updated) return '';
   var n = Object.keys(doneIds).length;
-  return 'スマホで最後に変えたのは ' + ago(lastData.updated) + (n ? '　PC で完了にした ' + n + '件は、スマホで TaskLog を開くと消えます' : '');
+  return '最終更新 ' + ago(lastData.updated) + (n ? '　PC で完了にした ' + n + '件は、スマホで TaskLog を開くと消えます' : '');
 }
 
 function render() {

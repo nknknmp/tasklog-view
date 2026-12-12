@@ -1,1 +1,28 @@
-{"v":1,"updated":0,"cats":[],"tasks":[]}
+{
+  "v": 1,
+  "cats": [
+    {
+      "id": "priority",
+      "name": "優先"
+    },
+    {
+      "id": "other",
+      "name": "他"
+    }
+  ],
+  "tasks": [
+    {
+      "name": "テスト：牛乳を買う",
+      "cat": "priority"
+    },
+    {
+      "name": "テスト：ネーム3ページ",
+      "cat": "other"
+    },
+    {
+      "name": "テスト：洗濯",
+      "cat": "other"
+    }
+  ],
+  "updated": 1797097283574
+}

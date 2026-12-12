@@ -33,6 +33,13 @@
   .check { flex:0 0 auto; width:22px; height:22px; margin-right:12px; padding:0; border:2px solid var(--line); border-radius:6px; background:transparent; }
   .check:hover { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
   .empty { color:var(--sub); font-size:13px; padding:4px 0; }
+  #addForm { display:flex; align-items:center; padding:10px 12px; }
+  #addForm input { flex:1; min-width:0; font:inherit; font-size:15px; padding:8px 10px; color:var(--text);
+    background:var(--surface); border:1px solid var(--line); border-radius:8px; }
+  #addForm select { flex:0 0 auto; margin-left:8px; font:inherit; font-size:14px; padding:8px 6px; color:var(--text);
+    background:var(--surface); border:1px solid var(--line); border-radius:8px; max-width:30%; }
+  #addForm button { margin-left:8px; flex:0 0 auto; }
+  .wait { font-size:11px; color:var(--sub); margin-left:8px; white-space:nowrap; }
   #settings { display:none; }
   #settings.show { display:block; }
   #settings label { display:block; font-size:12px; color:var(--sub); margin:10px 0 4px; }
@@ -59,9 +66,15 @@
   </header>
   <div id="state">読み込み中…</div>
 
+  <section id="addForm">
+    <input type="text" id="addName" maxlength="200" placeholder="タスクを追加…" autocomplete="off">
+    <select id="addCat" title="追加先"></select>
+    <button type="button" class="primary" id="addBtn">追加</button>
+  </section>
+
   <section id="settings">
     <h2>このブラウザの設定</h2>
-    <label for="token">アクセストークン（完了にするときに使います。見るだけなら空のまま）</label>
+    <label for="token">アクセストークン（追加・完了にするときに使います。見るだけなら空のまま）</label>
     <input type="password" id="token" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
     <label>テーマ（押すとすぐ変わります）</label>
     <div class="themes" id="themes"></div>
@@ -84,8 +97,8 @@
 <div id="toast"></div>
 <script>
 // スマホの TaskLog が data 枝の tasks.json に書いた一覧を表示する。
-// □ を押すと Google カレンダーの予定作成画面を開き、done.json に id を書く（tasks.json はスマホだけが書く）。
-// スマホは TaskLog を開いたときに done.json を読んで、そのタスクを消す。
+// □ を押すと Google カレンダーの予定作成画面を開き、done.json に id を書く。追加は add.json に書く。
+// tasks.json はスマホだけが書く。スマホは TaskLog を開いたときに add.json と done.json を取りこむ。
 var REPO = 'nknknmp/tasklog-view';
 var API = 'https://api.github.com/repos/' + REPO + '/contents/';
 var RAW = 'https://raw.githubusercontent.com/' + REPO + '/data/';
@@ -116,7 +129,23 @@ function applyTheme() {
       '<span class="sw" style="background:linear-gradient(180deg,' + x.bg + ',' + x.bg2 + ')"></span>' + esc(x.name) + '</button>';
   }).join('');
 }
-var lastData = null, doneIds = {};
+var lastData = null, doneIds = {}, addList = [];
+var KEY_PENDING_ADD = 'tasklog_pending_add';
+function pendingAdds() { try { return JSON.parse(lsGet(KEY_PENDING_ADD) || '{}'); } catch (e) { return {}; } }
+function setPendingAdds(p) { lsSet(KEY_PENDING_ADD, JSON.stringify(p)); }
+
+// スマホの一覧に、PC で追加してまだ取りこまれていない分を足したもの
+function allTasks() {
+  var list = ((lastData && lastData.tasks) || []).slice(), have = {};
+  list.forEach(function (t) { have[t.id] = true; });
+  var pa = pendingAdds();
+  addList.concat(Object.keys(pa).map(function (k) { return pa[k]; })).forEach(function (t) {
+    if (have[t.id]) return;
+    have[t.id] = true;
+    list.push({ id: t.id, name: t.name, cat: t.cat, waiting: true });
+  });
+  return list;
+}
 
 function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function lsSet(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
@@ -166,7 +195,7 @@ function render() {
   var groups = {};
   cats.forEach(function (c) { groups[c.id] = []; });
   var pend = pending();
-  (data.tasks || []).forEach(function (t) {
+  allTasks().forEach(function (t) {
     if (doneIds[t.id] || pend[t.id]) return;
     groups[ids.indexOf(t.cat) >= 0 ? t.cat : ids[0]].push(t);
   });
@@ -174,9 +203,14 @@ function render() {
     var items = groups[c.id];
     return '<section><h2>' + esc(c.name) + '（' + items.length + '）</h2>' +
       (items.length ? '<ul>' + items.map(function (t) {
-        return '<li><button type="button" class="check" title="完了にしてカレンダーを開く" data-id="' + esc(t.id) + '"></button><span>' + esc(t.name) + '</span></li>';
+        return '<li><button type="button" class="check" title="完了にしてカレンダーを開く" data-id="' + esc(t.id) + '"></button><span>' + esc(t.name) + '</span>' +
+          (t.waiting ? '<span class="wait">スマホ未反映</span>' : '') + '</li>';
       }).join('') + '</ul>' : '<div class="empty">なし</div>') + '</section>';
   }).join('');
+  // 追加先の選択肢（選んでいたものは そのまま）
+  var sel = document.getElementById('addCat'), keep = sel.value;
+  sel.innerHTML = cats.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>'; }).join('');
+  if (ids.indexOf(keep) >= 0) sel.value = keep;
   showState(stateText(), false);
 }
 
@@ -199,7 +233,7 @@ function getFile(path) {
 }
 
 function load() {
-  Promise.all([getFile('tasks.json'), getFile('done.json').catch(function () { return null; })])
+  Promise.all([getFile('tasks.json'), getFile('done.json').catch(function () { return null; }), getFile('add.json').catch(function () { return null; })])
     .then(function (res) {
       if (!res[0]) { lastData = null; render(); showState('まだスマホから送られていません', true); return; }
       lastData = res[0];
@@ -211,6 +245,12 @@ function load() {
       lastData.tasks.forEach(function (t) { alive[t.id] = true; });
       Object.keys(pend).forEach(function (id) { if (!alive[id] || doneIds[id]) delete pend[id]; });
       setPending(pend);
+      addList = (res[2] && res[2].add) || [];
+      // 書けたことを確かめた追加（add.json か tasks.json に出た分）は もう覚えておかなくてよい
+      var pa = pendingAdds(), inAdd = {};
+      addList.forEach(function (t) { inAdd[t.id] = true; });
+      Object.keys(pa).forEach(function (id) { if (alive[id] || inAdd[id]) delete pa[id]; });
+      setPendingAdds(pa);
       render();
     })
     .catch(function (e) {
@@ -230,34 +270,64 @@ function calendarUrl(name) {
 function b64(text) { return btoa(unescape(encodeURIComponent(text))); }
 function unb64(text) { return decodeURIComponent(escape(atob(text.replace(/\s/g, '')))); }
 
-// done.json に id を足す。その間にスマホが空にしたら（409）読み直して もう一度
-function writeDone(id, tries) {
+// add.json / done.json の配列に item を足す。その間にスマホが空にしたら（409）読み直して もう一度
+function appendTo(file, key, item, message, tries) {
   var h = { Authorization: 'Bearer ' + token(), Accept: 'application/vnd.github+json' };
-  return fetch(API + 'done.json?ref=data', { cache: 'no-store', headers: h }).then(function (r) {
+  return fetch(API + file + '?ref=data', { cache: 'no-store', headers: h }).then(function (r) {
     if (r.status === 404) return null;
     if (!r.ok) throw r.status;
     return r.json();
-  }).then(function (file) {
-    var list = file ? (JSON.parse(unb64(file.content)).done || []) : [];
-    if (!list.some(function (d) { return d.id === id; })) list.push({ id: id, at: Date.now() });
-    var body = { message: 'PC で完了', branch: 'data', content: b64(JSON.stringify({ done: list })) };
-    if (file) body.sha = file.sha;
-    return fetch(API + 'done.json', { method: 'PUT', headers: h, body: JSON.stringify(body) });
+  }).then(function (f) {
+    var list = f ? (JSON.parse(unb64(f.content))[key] || []) : [];
+    if (!list.some(function (d) { return d.id === item.id; })) list.push(item);
+    var obj = {}; obj[key] = list;
+    var body = { message: message, branch: 'data', content: b64(JSON.stringify(obj)) };
+    if (f) body.sha = f.sha;
+    return fetch(API + file, { method: 'PUT', headers: h, body: JSON.stringify(body) });
   }).then(function (r) {
     if (r.ok) return;
-    if ((r.status === 409 || r.status === 422) && (tries || 0) < 3) return writeDone(id, (tries || 0) + 1);
+    if ((r.status === 409 || r.status === 422) && (tries || 0) < 3) return appendTo(file, key, item, message, (tries || 0) + 1);
     throw r.status;
+  });
+}
+function writeDone(id) { return appendTo('done.json', 'done', { id: id, at: Date.now() }, 'PC で完了'); }
+
+function errText(e, what) {
+  return e === 401 ? 'トークンが使えません（設定で入れ直してください）'
+    : e === 403 || e === 404 ? 'トークンに書きこみの許可がありません（Contents を Read and write に）'
+    : what + 'できませんでした（' + e + '）';
+}
+
+function needToken(what) {
+  if (token()) return false;
+  toast(what + 'するには、設定でトークンを入れてください', true);
+  document.getElementById('settings').classList.add('show');
+  return true;
+}
+
+function addTask() {
+  var input = document.getElementById('addName');
+  var name = input.value.trim();
+  if (!name || needToken('追加')) return;
+  // スマホのアプリと同じく 時刻を id にする（スマホはこの id のまま取りこむ）
+  var item = { id: Date.now(), name: name, cat: document.getElementById('addCat').value, pt: 1, at: Date.now() };
+  var pa = pendingAdds(); pa[item.id] = item; setPendingAdds(pa);
+  input.value = '';
+  render();
+  appendTo('add.json', 'add', item, 'PC で追加').then(function () {
+    addList.push(item);
+    toast('追加しました。スマホで TaskLog を開くと入ります');
+  }).catch(function (e) {
+    var p = pendingAdds(); delete p[item.id]; setPendingAdds(p);
+    input.value = name;
+    render();
+    toast(errText(e, '追加'), true);
   });
 }
 
 function complete(id) {
-  var task = (lastData.tasks || []).filter(function (t) { return String(t.id) === id; })[0];
-  if (!task) return;
-  if (!token()) {
-    toast('完了にするには、設定でトークンを入れてください', true);
-    document.getElementById('settings').classList.add('show');
-    return;
-  }
+  var task = allTasks().filter(function (t) { return String(t.id) === id; })[0];
+  if (!task || needToken('完了に')) return;
   // 先に開かないと ブラウザに止められる
   window.open(calendarUrl(task.name), '_blank', 'noopener');
   var pend = pending(); pend[task.id] = Date.now(); setPending(pend);
@@ -269,7 +339,7 @@ function complete(id) {
   }).catch(function (e) {
     var p = pending(); delete p[task.id]; setPending(p);
     render();
-    toast(e === 401 ? 'トークンが使えません（設定で入れ直してください）' : e === 403 || e === 404 ? 'トークンに書きこみの許可がありません（Contents を Read and write に）' : '完了にできませんでした（' + e + '）', true);
+    toast(errText(e, '完了に'), true);
   });
 }
 
@@ -282,6 +352,10 @@ document.getElementById('themes').addEventListener('click', function (e) {
   if (!b) return;
   lsSet(KEY_THEME, b.getAttribute('data-theme'));
   applyTheme();
+});
+document.getElementById('addBtn').onclick = addTask;
+document.getElementById('addName').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter' && !e.isComposing) addTask();
 });
 document.getElementById('reload').onclick = load;
 document.getElementById('openSettings').onclick = function () {

@@ -4,7 +4,7 @@
   "cats": [
     {
       "id": "priority",
-      "name": "優先"
+      "name": "今日の３つ"
     },
     {
       "id": "other",
@@ -83,5 +83,5 @@
       "cat": "other"
     }
   ],
-  "updated": 1797205985284
+  "updated": 1797206010763
 }

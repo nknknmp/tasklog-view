@@ -49,6 +49,35 @@
   #settings .row button { margin-right:6px; }
   .note { font-size:12px; color:var(--sub); line-height:1.7; margin-top:8px; }
   .note a { color:var(--accent); }
+  /* カテゴリのタブ */
+  .tabs { display:flex; overflow-x:auto; border-bottom:1px solid var(--line); margin-bottom:12px; scrollbar-width:none; }
+  .tabs::-webkit-scrollbar { display:none; }
+  .tab { flex:0 0 auto; border:none; border-bottom:2.5px solid transparent; border-radius:0; background:none; margin:0 18px -1px 0;
+    padding:8px 2px 9px; font-size:14px; color:var(--sub); white-space:nowrap; }
+  .tab:hover { border-color:transparent; color:var(--text); }
+  .tab.active { color:var(--text); border-bottom-color:var(--accent); font-weight:600; }
+  .tab .count { font-size:12px; margin-left:5px; opacity:.6; }
+  li .name { flex:1; min-width:0; }
+  .move, .timer { flex:0 0 auto; border:none; background:none; color:var(--sub); opacity:.55; padding:4px 6px; border-radius:6px; }
+  .move { margin:0 6px 0 -6px; font-size:15px; }
+  .move:hover, .timer:hover { opacity:1; border-color:transparent; background:color-mix(in srgb, var(--accent) 10%, transparent); }
+  .timer { display:flex; align-items:center; margin-left:6px; }
+  .timer svg { width:18px; height:18px; display:block; }
+  .timer .tv { font-size:12px; font-weight:600; margin-right:4px; font-variant-numeric:tabular-nums; }
+  .timer.running { color:var(--accent); opacity:1; }
+  .timer.running svg { animation:tick 2s ease-in-out infinite; }
+  @keyframes tick { 50% { opacity:.45; } }
+  /* カテゴリを選ぶ窓 */
+  #moveBox { display:none; position:fixed; top:0; right:0; bottom:0; left:0; background:rgba(0,0,0,.3); z-index:10; align-items:center; justify-content:center; }
+  #moveBox.show { display:flex; }
+  #moveBox .panel { background:var(--surface); border-radius:12px; padding:16px; width:300px; max-width:calc(100% - 32px); box-shadow:0 8px 24px rgba(0,0,0,.2); }
+  #moveBox h2 { margin-bottom:2px; }
+  #moveName { font-size:13px; color:var(--sub); margin-bottom:8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #moveList button { display:block; width:100%; text-align:left; margin-top:6px; padding:9px 12px; font-size:14px; }
+  #moveList button.current { color:var(--sub); cursor:default; border-style:dashed; }
+  #moveList button.current::after { content:'（いまのカテゴリ）'; font-size:12px; margin-left:6px; }
+  #settings .check-row { display:flex; align-items:center; font-size:13px; color:var(--text); margin-top:10px; }
+  #settings .check-row input { width:auto; margin:0 8px 0 0; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--text); color:var(--surface);
     font-size:13px; padding:10px 16px; border-radius:10px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:calc(100% - 32px); }
   #toast.show { opacity:1; }
@@ -78,6 +107,10 @@
     <input type="password" id="token" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
     <label>テーマ（押すとすぐ変わります）</label>
     <div class="themes" id="themes"></div>
+    <label for="defTab">開いたときのタブ</label>
+    <select id="defTab"></select>
+    <label class="check-row"><input type="checkbox" id="timerOn">タスクごとに タイマー（時計のマーク）を出す</label>
+    <div class="note" style="margin-top:2px">押すと計りはじめ、もう一度押すと止まります。PC で計った時間は このブラウザの中だけに残り、PC で完了にしたときに スマホへ渡ります（スマホがスプレッドシートに送ります）。</div>
     <label for="acct">Google カレンダーを開くアカウント（Google の並び順）</label>
     <select id="acct">
       <option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option><option value="4">5</option>
@@ -92,17 +125,29 @@
     </div>
   </section>
 
+  <div class="tabs" id="tabs"></div>
   <div id="list"></div>
 </main>
+<div id="moveBox">
+  <div class="panel">
+    <h2>カテゴリを移す</h2>
+    <div id="moveName"></div>
+    <div id="moveList"></div>
+    <div class="row" style="margin-top:12px;text-align:right"><button type="button" id="moveCancel">やめる</button></div>
+  </div>
+</div>
 <div id="toast"></div>
 <script>
 // スマホの TaskLog が data 枝の tasks.json に書いた一覧を表示する。
-// □ を押すと Google カレンダーの予定作成画面を開き、done.json に id を書く。追加は add.json に書く。
-// tasks.json はスマホだけが書く。スマホは TaskLog を開いたときに add.json と done.json を取りこむ。
+// □ を押すと Google カレンダーの予定作成画面を開き、done.json に id を書く。追加は add.json、カテゴリの移動は move.json に書く。
+// tasks.json はスマホだけが書く。スマホは TaskLog を開いたときに add.json・move.json・done.json を取りこむ。
+// タイマーは このブラウザの中だけで計り、完了にしたとき 秒数（secs）を done.json に一緒に書く。
 var REPO = 'nknknmp/tasklog-view';
 var API = 'https://api.github.com/repos/' + REPO + '/contents/';
 var RAW = 'https://raw.githubusercontent.com/' + REPO + '/data/';
 var KEY_TOKEN = 'tasklog_token', KEY_ACCT = 'tasklog_acct', KEY_PENDING = 'tasklog_pending', KEY_THEME = 'tasklog_theme';
+var KEY_TAB = 'tasklog_tab', KEY_DEFTAB = 'tasklog_deftab', KEY_TIMER_ON = 'tasklog_timer_on', KEY_TIMERS = 'tasklog_timers', KEY_PENDING_MOVE = 'tasklog_pending_move';
+var curTab = null, moveId = null;
 // アプリ（android/app/src/main/assets/index.html の THEMES）と同じ色。テーマを足したらここにも足す
 var THEMES = [
   { id: 'default', name: 'デフォルト', bg: '#f5f4f0', bg2: '#f5f4f0', surface: '#ffffff', border: '#e0ddd6', text: '#1a1916', sub: '#7a7770', accent: '#6a7396', onAccent: '#ffffff' },
@@ -144,8 +189,32 @@ function allTasks() {
     have[t.id] = true;
     list.push({ id: t.id, name: t.name, cat: t.cat, waiting: true });
   });
-  return list;
+  var pm = pendingMoves();
+  return list.map(function (t) {
+    return pm[t.id] && pm[t.id] !== t.cat ? { id: t.id, name: t.name, cat: pm[t.id], waiting: t.waiting, moved: true } : t;
+  });
 }
+
+// PC で移して スマホがまだ取りこんでいない分 { id: cat }
+function pendingMoves() { try { return JSON.parse(lsGet(KEY_PENDING_MOVE) || '{}'); } catch (e) { return {}; } }
+function setPendingMoves(p) { lsSet(KEY_PENDING_MOVE, JSON.stringify(p)); }
+
+// タイマー { id: { acc: ミリ秒, run: 動かし始めた時刻 or 0 } }。時刻で持つので ページを閉じても計り続ける
+function timers() { try { return JSON.parse(lsGet(KEY_TIMERS) || '{}'); } catch (e) { return {}; } }
+function setTimers(t) { lsSet(KEY_TIMERS, JSON.stringify(t)); }
+function timerOn() { return lsGet(KEY_TIMER_ON) === '1'; }
+function timerMs(id) { var t = timers()[id]; return t ? (t.acc || 0) + (t.run ? Math.max(0, Date.now() - t.run) : 0) : 0; }
+function fmtTimer(ms) {
+  var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
+  return h ? h + ':' + String(m).padStart(2, '0') + ':' + ss : m + ':' + ss;
+}
+function toggleTimer(id) {
+  var all = timers(), t = all[id] || { acc: 0, run: 0 };
+  if (t.run) { t.acc = (t.acc || 0) + Math.max(0, Date.now() - t.run); t.run = 0; } else t.run = Date.now();
+  all[id] = t; setTimers(all);
+  render();
+}
+var CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><polyline points="12,9 12,13 14.5,15"/><line x1="10" y1="2.5" x2="14" y2="2.5"/></svg>';
 
 function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function lsSet(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
@@ -188,10 +257,21 @@ function stateText() {
   return '最終更新 ' + ago(lastData.updated) + (n ? '　PC で完了にした ' + n + '件は、スマホで TaskLog を開くと消えます' : '');
 }
 
+function catsOf(data) {
+  return (data && data.cats && data.cats.length) ? data.cats : [{ id: 'priority', name: '優先' }, { id: 'other', name: '他' }];
+}
+function initialTab(ids) {
+  var def = lsGet(KEY_DEFTAB) || '';
+  var want = def === 'last' ? lsGet(KEY_TAB) : def;
+  return ids.indexOf(want) >= 0 ? want : ids[0];
+}
+function selectTab(id) { curTab = id; lsSet(KEY_TAB, id); render(); }
+
 function render() {
   var data = lastData || {};
-  var cats = (data.cats && data.cats.length) ? data.cats : [{ id: 'priority', name: '優先' }, { id: 'other', name: '他' }];
+  var cats = catsOf(data);
   var ids = cats.map(function (c) { return c.id; });
+  if (curTab === null || ids.indexOf(curTab) < 0) curTab = initialTab(ids);
   var groups = {};
   cats.forEach(function (c) { groups[c.id] = []; });
   var pend = pending();
@@ -199,18 +279,32 @@ function render() {
     if (doneIds[t.id] || pend[t.id]) return;
     groups[ids.indexOf(t.cat) >= 0 ? t.cat : ids[0]].push(t);
   });
-  document.getElementById('list').innerHTML = cats.map(function (c) {
-    var items = groups[c.id];
-    return '<section><h2>' + esc(c.name) + '（' + items.length + '）</h2>' +
-      (items.length ? '<ul>' + items.map(function (t) {
-        return '<li><button type="button" class="check" title="完了にしてカレンダーを開く" data-id="' + esc(t.id) + '"></button><span>' + esc(t.name) + '</span>' +
-          (t.waiting ? '<span class="wait">スマホ未反映</span>' : '') + '</li>';
-      }).join('') + '</ul>' : '<div class="empty">なし</div>') + '</section>';
+  var tabs = document.getElementById('tabs'), x = tabs.scrollLeft;
+  tabs.innerHTML = cats.map(function (c) {
+    var n = groups[c.id].length;
+    return '<button type="button" class="tab' + (c.id === curTab ? ' active' : '') + '" data-tab="' + esc(c.id) + '">' + esc(c.name) +
+      (n ? '<span class="count">' + n + '</span>' : '') + '</button>';
   }).join('');
-  // 追加先の選択肢（選んでいたものは そのまま）
-  var sel = document.getElementById('addCat'), keep = sel.value;
+  tabs.scrollLeft = x;
+  var items = groups[curTab], on = timerOn();
+  document.getElementById('list').innerHTML = '<section>' + (items.length ? '<ul>' + items.map(function (t) {
+    var ms = timerMs(t.id), run = !!(timers()[t.id] || {}).run;
+    return '<li><button type="button" class="move" title="カテゴリを移す" data-move="' + esc(t.id) + '">⠿</button>' +
+      '<button type="button" class="check" title="完了にしてカレンダーを開く" data-id="' + esc(t.id) + '"></button><span class="name">' + esc(t.name) + '</span>' +
+      (t.waiting ? '<span class="wait">スマホ未反映</span>' : t.moved ? '<span class="wait">移動はスマホ未反映</span>' : '') +
+      (on ? '<button type="button" class="timer' + (run ? ' running' : '') + '" title="タイマー" data-timer="' + esc(t.id) + '"><span class="tv" data-tv="' + esc(t.id) + '">' +
+        (run || ms >= 1000 ? fmtTimer(ms) : '') + '</span>' + CLOCK + '</button>' : '') + '</li>';
+  }).join('') + '</ul>' : '<div class="empty">なし</div>') + '</section>';
+  // 追加先は いま開いているタブ（選びなおしもできる）
+  var sel = document.getElementById('addCat');
   sel.innerHTML = cats.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>'; }).join('');
-  if (ids.indexOf(keep) >= 0) sel.value = keep;
+  sel.value = curTab;
+  // 開いたときのタブ
+  var dt = document.getElementById('defTab'), def = lsGet(KEY_DEFTAB) || '';
+  dt.innerHTML = '<option value="">先頭のカテゴリ（' + esc(cats[0].name) + '）</option><option value="last">前回 見ていたタブ</option>' +
+    cats.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>'; }).join('');
+  dt.value = def;
+  if (dt.selectedIndex < 0) dt.value = '';
   showState(stateText(), false);
 }
 
@@ -233,7 +327,8 @@ function getFile(path) {
 }
 
 function load() {
-  Promise.all([getFile('tasks.json'), getFile('done.json').catch(function () { return null; }), getFile('add.json').catch(function () { return null; })])
+  Promise.all([getFile('tasks.json'), getFile('done.json').catch(function () { return null; }), getFile('add.json').catch(function () { return null; }),
+    getFile('move.json').catch(function () { return null; })])
     .then(function (res) {
       if (!res[0]) { lastData = null; render(); showState('まだスマホから送られていません', true); return; }
       lastData = res[0];
@@ -251,6 +346,17 @@ function load() {
       addList.forEach(function (t) { inAdd[t.id] = true; });
       Object.keys(pa).forEach(function (id) { if (alive[id] || inAdd[id]) delete pa[id]; });
       setPendingAdds(pa);
+      // 移動: move.json にまだ載っている分は スマホ未反映。tasks.json に反映された・タスクが無くなった分は 忘れる
+      var pm = pendingMoves(), phoneCat = {};
+      lastData.tasks.forEach(function (t) { phoneCat[t.id] = t.cat; });
+      ((res[3] && res[3].move) || []).forEach(function (m) { if (phoneCat[m.id] !== m.cat) pm[m.id] = m.cat; });
+      Object.keys(pm).forEach(function (id) { if (phoneCat[id] === pm[id] || (alive[id] === undefined && !inAdd[id] && !pa[id])) delete pm[id]; });
+      setPendingMoves(pm);
+      // 消えたタスクのタイマーは 忘れる
+      var tm = timers(), all = {};
+      allTasks().forEach(function (t) { all[t.id] = true; });
+      Object.keys(tm).forEach(function (id) { if (!all[id]) delete tm[id]; });
+      setTimers(tm);
       render();
     })
     .catch(function (e) {
@@ -279,7 +385,8 @@ function appendTo(file, key, item, message, tries) {
     return r.json();
   }).then(function (f) {
     var list = f ? (JSON.parse(unb64(f.content))[key] || []) : [];
-    if (!list.some(function (d) { return d.id === item.id; })) list.push(item);
+    // 移動は 同じタスクを何度も移せるので key で見分ける（追加・完了は id）
+    if (!list.some(function (d) { return item.key ? d.key === item.key : d.id === item.id; })) list.push(item);
     var obj = {}; obj[key] = list;
     var body = { message: message, branch: 'data', content: b64(JSON.stringify(obj)) };
     if (f) body.sha = f.sha;
@@ -290,7 +397,7 @@ function appendTo(file, key, item, message, tries) {
     throw r.status;
   });
 }
-function writeDone(id) { return appendTo('done.json', 'done', { id: id, at: Date.now() }, 'PC で完了'); }
+function writeDone(id, secs) { return appendTo('done.json', 'done', { id: id, at: Date.now(), secs: secs || 0 }, 'PC で完了'); }
 
 function errText(e, what) {
   return e === 401 ? 'トークンが使えません（設定で入れ直してください）'
@@ -332,7 +439,9 @@ function complete(id) {
   window.open(calendarUrl(task.name), '_blank', 'noopener');
   var pend = pending(); pend[task.id] = Date.now(); setPending(pend);
   render();
-  writeDone(task.id).then(function () {
+  // タイマーは 押した時点で止めて 秒数を渡す
+  var secs = Math.floor(timerMs(task.id) / 1000);
+  writeDone(task.id, secs).then(function () {
     doneIds[task.id] = true;
     render();
     toast('完了にしました。スマホで TaskLog を開くと消えます');
@@ -343,10 +452,67 @@ function complete(id) {
   });
 }
 
+function openMove(id) {
+  var task = allTasks().filter(function (t) { return String(t.id) === id; })[0];
+  if (!task || needToken('移動')) return;
+  moveId = task.id;
+  document.getElementById('moveName').textContent = task.name;
+  document.getElementById('moveList').innerHTML = catsOf(lastData).map(function (c) {
+    return '<button type="button" data-to="' + esc(c.id) + '"' + (c.id === task.cat ? ' class="current"' : '') + '>' + esc(c.name) + '</button>';
+  }).join('');
+  document.getElementById('moveBox').classList.add('show');
+}
+function closeMove() { moveId = null; document.getElementById('moveBox').classList.remove('show'); }
+function moveTo(cat) {
+  var task = allTasks().filter(function (t) { return t.id === moveId; })[0];
+  if (!task || task.cat === cat) return;
+  closeMove();
+  var before = pendingMoves()[task.id];
+  var pm = pendingMoves(); pm[task.id] = cat; setPendingMoves(pm);
+  render();
+  var c = catsOf(lastData).filter(function (x) { return x.id === cat; })[0];
+  // 同じタスクを 続けて移したときは 最後の移動が勝つように、id ではなく id と時刻で足す
+  appendTo('move.json', 'move', { id: task.id, cat: cat, at: Date.now(), key: task.id + '-' + Date.now() }, 'PC でカテゴリ移動').then(function () {
+    toast('「' + (c ? c.name : '') + '」へ移しました。スマホで TaskLog を開くと入ります');
+  }).catch(function (e) {
+    var p = pendingMoves(); if (before) p[task.id] = before; else delete p[task.id]; setPendingMoves(p);
+    render();
+    toast(errText(e, '移動'), true);
+  });
+}
+
 document.getElementById('list').addEventListener('click', function (e) {
   var b = e.target.closest('.check');
-  if (b) complete(b.getAttribute('data-id'));
+  if (b) { complete(b.getAttribute('data-id')); return; }
+  var m = e.target.closest('.move');
+  if (m) { openMove(m.getAttribute('data-move')); return; }
+  var t = e.target.closest('.timer');
+  if (t) toggleTimer(t.getAttribute('data-timer'));
 });
+document.getElementById('tabs').addEventListener('click', function (e) {
+  var b = e.target.closest('.tab');
+  if (b) selectTab(b.getAttribute('data-tab'));
+});
+document.getElementById('moveList').addEventListener('click', function (e) {
+  var b = e.target.closest('button');
+  if (b && !b.classList.contains('current')) moveTo(b.getAttribute('data-to'));
+});
+document.getElementById('moveCancel').onclick = closeMove;
+document.getElementById('moveBox').addEventListener('click', function (e) { if (e.target.id === 'moveBox') closeMove(); });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMove(); });
+document.getElementById('addCat').onchange = function () { selectTab(this.value); };
+document.getElementById('defTab').onchange = function () { lsSet(KEY_DEFTAB, this.value); };
+document.getElementById('timerOn').onchange = function () { lsSet(KEY_TIMER_ON, this.checked ? '1' : '0'); render(); };
+// 動いているタイマーの数字だけ 1秒ごとに書きかえる
+setInterval(function () {
+  if (!timerOn()) return;
+  var tm = timers();
+  Object.keys(tm).forEach(function (id) {
+    if (!tm[id].run) return;
+    var el = document.querySelector('[data-tv="' + id + '"]');
+    if (el) el.textContent = fmtTimer(timerMs(id));
+  });
+}, 1000);
 document.getElementById('themes').addEventListener('click', function (e) {
   var b = e.target.closest('.theme');
   if (!b) return;
@@ -362,6 +528,7 @@ document.getElementById('openSettings').onclick = function () {
   document.getElementById('token').value = '';
   document.getElementById('token').placeholder = token() ? '保存済み（変えるときだけ入力）' : 'github_pat_…';
   document.getElementById('acct').value = lsGet(KEY_ACCT) || '0';
+  document.getElementById('timerOn').checked = timerOn();
   document.getElementById('settings').classList.toggle('show');
 };
 document.getElementById('saveSettings').onclick = function () {

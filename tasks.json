@@ -1,6 +1,7 @@
 {
   "v": 1,
   "theme": "mist",
+  "autoCal": true,
   "cats": [
     {
       "id": "priority",
@@ -77,5 +78,5 @@
       "cat": "priority"
     }
   ],
-  "updated": 1797254762394
+  "updated": 1797254998912
 }

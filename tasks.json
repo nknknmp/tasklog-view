@@ -81,8 +81,9 @@
     {
       "id": 1797270676044,
       "name": "ネーム１コマ",
-      "cat": "priority"
+      "cat": "priority",
+      "rep": 1
     }
   ],
-  "updated": 1797270679108
+  "updated": 1797270698364
 }

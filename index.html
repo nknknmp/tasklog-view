@@ -117,7 +117,10 @@
     <label for="defTab">開いたときのタブ</label>
     <select id="defTab"></select>
     <label class="check-row"><input type="checkbox" id="timerOn">タスクごとに タイマー（時計のマーク）を出す</label>
-    <div class="note" style="margin-top:2px">押すと計りはじめ、もう一度押すと止まります。PC で計った時間は このブラウザの中だけに残り、PC で完了にしたときに スマホへ渡ります（スマホがスプレッドシートに送ります）。</div>
+    <div class="note" style="margin-top:2px">押すと計りはじめ、もう一度押すと止まります。PC で計った時間は このブラウザの中だけに残り、PC で完了にしたときに スプレッドシートへ送ります。</div>
+    <label for="sheetUrl">スプレッドシートの送り先（スマホの ？ に貼ったのと同じ ウェブアプリの URL）</label>
+    <input type="text" id="sheetUrl" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
+    <div class="note" style="margin-top:2px">入れておくと、PC で完了にしたとき PC から すぐ送ります。空なら、スマホで TaskLog を開いたときに スマホが送ります。送れなかったときも スマホが代わりに送ります。</div>
     <label for="acct">Google カレンダーを開くアカウント（Google の並び順）</label>
     <select id="acct">
       <option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option><option value="4">5</option>
@@ -125,6 +128,7 @@
     <div class="row">
       <button type="button" class="primary" id="saveSettings">保存</button>
       <button type="button" id="clearToken">トークンを消す</button>
+      <button type="button" id="sheetTest">スプレッドシートに テストで1行送る</button>
     </div>
     <div class="note">
       トークンは このブラウザの中だけに保存します。作り方: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub のトークン作成</a> →
@@ -297,7 +301,7 @@ function render() {
   document.getElementById('list').innerHTML = '<section>' + (items.length ? '<ul>' + items.map(function (t) {
     var ms = timerMs(t.id), run = !!(timers()[t.id] || {}).run;
     return '<li><button type="button" class="move" title="カテゴリを移す" data-move="' + esc(t.id) + '">⠿</button>' +
-      '<button type="button" class="check" title="完了にしてカレンダーを開く" data-id="' + esc(t.id) + '"></button><span class="name">' + esc(t.name) +
+      '<button type="button" class="check" title="完了にする" data-id="' + esc(t.id) + '"></button><span class="name">' + esc(t.name) +
       (t.rep ? ' <span class="rep" title="繰り返し（完了すると ' + t.rep + '日後に また出る）">↻</span>' : '') + '</span>' +
       (t.waiting ? '<span class="wait">スマホ未反映</span>' : t.moved ? '<span class="wait">移動はスマホ未反映</span>' : '') +
       (on ? '<button type="button" class="timer' + (run ? ' running' : '') + '" title="タイマー" data-timer="' + esc(t.id) + '"><span class="tv" data-tv="' + esc(t.id) + '">' +
@@ -406,7 +410,14 @@ function appendTo(file, key, item, message, tries) {
     throw r.status;
   });
 }
-function writeDone(id, secs) { return appendTo('done.json', 'done', { id: id, at: Date.now(), secs: secs || 0 }, 'PC で完了'); }
+// sent = PC から スプレッドシートに送れた（スマホは送らない）
+// cal = カレンダーは スマホの自動登録に任せる
+function writeDone(id, secs, at, sent, cal) {
+  var item = { id: id, at: at || Date.now(), secs: secs || 0 };
+  if (sent) item.sent = true;
+  if (cal) item.cal = true;
+  return appendTo('done.json', 'done', item, 'PC で完了');
+}
 // × で消す。完了と同じ done.json に del の印を付けて書く（スマホは ポイントなしで消すだけ）
 function writeDel(id) { return appendTo('done.json', 'done', { id: id, at: Date.now(), del: true }, 'PC で削除'); }
 
@@ -460,19 +471,49 @@ function addTask() {
   });
 }
 
+// ---------- スプレッドシートに送る（PC から直接） ----------
+var KEY_SHEET = 'tasklog_sheet_url';
+function sheetUrl() { return lsGet(KEY_SHEET) || ''; }
+function pad2(n) { return String(n).padStart(2, '0'); }
+function fmtDateTime(ms) {
+  var d = new Date(ms);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+}
+function hms(sec) { return Math.floor(sec / 3600) + ':' + pad2(Math.floor(sec / 60) % 60) + ':' + pad2(sec % 60); }
+// スマホ（SheetSync.kt）と同じ形の1行。uid も スマホと同じ「タスクの id-完了の時刻」なので、
+// もしスマホからも送られても スクリプトの側で 二重には書かれない
+function sheetRow(task, at, secs) {
+  var c = catsOf(lastData).filter(function (x) { return x.id === task.cat; })[0];
+  return { uid: task.id + '-' + at, name: task.name, done: fmtDateTime(at), seconds: secs, time: hms(secs), cat: c ? c.name : '' };
+}
+// 送れたら true。Apps Script は 302 で結果のページへ送り返すので、それを追いかけて {"ok":true} を読む
+function sendSheet(rows) {
+  var url = sheetUrl();
+  if (!url) return Promise.resolve(false);
+  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ rows: rows }) })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) { return !!(j && j.ok); })
+    .catch(function () { return false; });
+}
+
 function complete(id) {
   var task = allTasks().filter(function (t) { return String(t.id) === id; })[0];
   if (!task || needToken('完了に')) return;
-  // 先に開かないと ブラウザに止められる
-  window.open(calendarUrl(task.name), '_blank', 'noopener');
+  // スマホでカレンダー自動登録を使っていれば 作成画面は開かず、スマホの送り待ちに入れてもらう（cal）。
+  // 使っていなければ 作成画面を開く（先に開かないと ブラウザに止められる）
+  var autoCal = !!(lastData && lastData.autoCal);
+  if (!autoCal) window.open(calendarUrl(task.name), '_blank', 'noopener');
   var pend = pending(); pend[task.id] = Date.now(); setPending(pend);
   render();
   // タイマーは 押した時点で止めて 秒数を渡す
-  var secs = Math.floor(timerMs(task.id) / 1000);
-  writeDone(task.id, secs).then(function () {
+  var secs = Math.floor(timerMs(task.id) / 1000), at = Date.now();
+  // 先にスプレッドシートへ。送れたら done.json に sent を付けて スマホからは送らないようにする
+  sendSheet([sheetRow(task, at, secs)]).then(function (sent) {
+    return writeDone(task.id, secs, at, sent, autoCal).then(function () { return sent; });
+  }).then(function (sent) {
     doneIds[task.id] = true;
     render();
-    toast('完了にしました。スマホで TaskLog を開くと消えます');
+    toast('完了にしました' + (sent ? '（スプレッドシートにも 送りました）' : sheetUrl() ? '（スプレッドシートには 送れなかったので、スマホが代わりに送ります）' : '') + '。スマホで TaskLog を開くと消えます', !sent && !!sheetUrl());
   }).catch(function (e) {
     var p = pending(); delete p[task.id]; setPending(p);
     render();
@@ -559,15 +600,28 @@ document.getElementById('openSettings').onclick = function () {
   document.getElementById('token').placeholder = token() ? '保存済み（変えるときだけ入力）' : 'github_pat_…';
   document.getElementById('acct').value = lsGet(KEY_ACCT) || '0';
   document.getElementById('timerOn').checked = timerOn();
+  document.getElementById('sheetUrl').value = sheetUrl();
   document.getElementById('settings').classList.toggle('show');
 };
 document.getElementById('saveSettings').onclick = function () {
   var t = document.getElementById('token').value.trim();
   if (t) lsSet(KEY_TOKEN, t);
   lsSet(KEY_ACCT, document.getElementById('acct').value);
+  var su = document.getElementById('sheetUrl').value.trim();
+  if (su && !/^https:\/\/script\.google\.com\/.+\/exec$/.test(su)) { toast('送り先は「https://script.google.com/」で始まり「/exec」で終わる URL を入れてください', true); return; }
+  lsSet(KEY_SHEET, su || null);
   document.getElementById('settings').classList.remove('show');
   toast('保存しました');
   load();
+};
+document.getElementById('sheetTest').onclick = function () {
+  var su = document.getElementById('sheetUrl').value.trim();
+  if (!su) { toast('送り先の URL を入れてください', true); return; }
+  lsSet(KEY_SHEET, su);
+  var now = Date.now();
+  sendSheet([{ uid: '-' + now + '-' + now, name: '（TaskLog の PC からのテスト）', done: fmtDateTime(now), seconds: 0, time: '0:00:00', cat: '' }]).then(function (ok) {
+    toast(ok ? 'テストの1行を送りました（「完了」シートを見てください）' : '送れませんでした。URL と、ウェブアプリの「アクセスできるユーザー: 全員」を確かめてください', !ok);
+  });
 };
 document.getElementById('clearToken').onclick = function () {
   lsSet(KEY_TOKEN, null);

@@ -75,8 +75,9 @@
     {
       "id": 1797269622028,
       "name": "OBS開いてkeepを読む",
-      "cat": "priority"
+      "cat": "priority",
+      "rep": 7
     }
   ],
-  "updated": 1797269625081
+  "updated": 1797269632226
 }

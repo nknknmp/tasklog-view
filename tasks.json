@@ -77,7 +77,12 @@
       "name": "OBS開いてkeepを読む",
       "cat": "priority",
       "rep": 7
+    },
+    {
+      "id": 1797270676044,
+      "name": "ネーム１コマ",
+      "cat": "priority"
     }
   ],
-  "updated": 1797269632226
+  "updated": 1797270679108
 }

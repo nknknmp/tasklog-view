@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="22 22 64 64">
+  <!-- スマホ版のアイコン（android/app/src/main/res/drawable/ic_launcher_*.xml）と同じ絵。小さく表示しても見えるよう 少し寄せた -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A9B5E8"/>
+      <stop offset="1" stop-color="#F9D9D1"/>
+    </linearGradient>
+  </defs>
+  <rect x="22" y="22" width="64" height="64" rx="14" fill="url(#g)"/>
+  <path fill="#FFFFFF" fill-opacity="0.95" d="M41,37h26a5,5 0,0 1,5 5v26a5,5 0,0 1,-5 5h-26a5,5 0,0 1,-5 -5v-26a5,5 0,0 1,5 -5z"/>
+  <path fill="none" stroke="#7381D2" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" d="M45,55L51.5,61.5L63.5,47.5"/>
+</svg>

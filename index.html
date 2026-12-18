@@ -380,8 +380,15 @@ function load() {
 
 function ymd(d) { return d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'); }
 
+// カレンダーに記録する日付。夜中の 3時（0:00〜2:59）までは前日扱い（スマホの calDay・CalendarSync.logDay と同じ）
+function calDay(now) {
+  var d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (now.getHours() < 3) d.setDate(d.getDate() - 1);
+  return d;
+}
+
 function calendarUrl(name) {
-  var today = new Date(), tom = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  var today = calDay(new Date()), tom = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
   return 'https://calendar.google.com/calendar/u/' + (lsGet(KEY_ACCT) || '0') + '/r/eventedit?text=' +
     encodeURIComponent(name) + '&dates=' + ymd(today) + '/' + ymd(tom);
 }

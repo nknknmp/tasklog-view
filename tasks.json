@@ -118,8 +118,9 @@
     {
       "id": 1798646898190,
       "name": "AIにプロット相談",
-      "cat": "priority"
+      "cat": "priority",
+      "rep": 1
     }
   ],
-  "updated": 1798646901248
+  "updated": 1798646909526
 }
